@@ -30,7 +30,7 @@ Minimal Cloudflare Worker + D1 Telegram bot that gives each user a personal webh
 
    Optional secrets/vars:
    - `WEBHOOK_SECRET`: secret token verified against `X-Telegram-Bot-Api-Secret-Token` on `/webhook`.
-   - `BASE_URL`: override the URL origin returned by `/start` (defaults to the incoming request origin, e.g. `https://cloudsms.padid.net`).
+   - `BASE_URL`: override the URL origin returned by `/start` (defaults to the incoming request origin, e.g. `https://cloudsmstgbot.padid.net`).
 
 4. Deploy and register the Telegram webhook:
 
@@ -38,14 +38,14 @@ Minimal Cloudflare Worker + D1 Telegram bot that gives each user a personal webh
    npm run deploy
    curl -X POST "https://api.telegram.org/bot<BOT_TOKEN>/setWebhook" \
      -H "Content-Type: application/json" \
-     -d '{"url":"https://cloudsms.padid.net/webhook"}'
+     -d '{"url":"https://cloudsmstgbot.padid.net/webhook"}'
    ```
 
 ## Sending SMS (GET or POST)
 
 - **GET**:
   ```
-  https://cloudsms.padid.net/send/8707881778?from=%2B15551234567&text=Your+code+is+1234
+  https://cloudsmstgbot.padid.net/send/8707881778?from=%2B15551234567&text=Your+code+is+1234
   ```
 - **POST JSON**:
   ```json

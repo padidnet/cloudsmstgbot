@@ -44,7 +44,7 @@ function createFetchMock(status = 200, responseBody = { ok: true }) {
 }
 
 test("GET / returns health text", async () => {
-  const res = await worker.fetch(new Request("https://cloudsms.padid.net/"), {
+  const res = await worker.fetch(new Request("https://cloudsmstgbot.padid.net/"), {
     BOT_TOKEN: "test-token",
     DB: createMockDb(),
   });
@@ -58,7 +58,7 @@ test("POST /webhook /start inserts user once with INSERT OR IGNORE and replies w
   globalThis.fetch = mock;
 
   try {
-    const req = new Request("https://cloudsms.padid.net/webhook", {
+    const req = new Request("https://cloudsmstgbot.padid.net/webhook", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -79,7 +79,7 @@ test("POST /webhook /start inserts user once with INSERT OR IGNORE and replies w
     assert.equal(calls.length, 1);
     assert.equal(calls[0].url, "https://api.telegram.org/bottest-token/sendMessage");
     assert.equal(calls[0].body.chat_id, "8707881778");
-    assert.match(calls[0].body.text, /https:\/\/cloudsms\.padid\.net\/send\/8707881778/);
+    assert.match(calls[0].body.text, /https:\/\/cloudsmstgbot\.padid\.net\/send\/8707881778/);
   } finally {
     globalThis.fetch = origFetch;
   }
@@ -87,7 +87,7 @@ test("POST /webhook /start inserts user once with INSERT OR IGNORE and replies w
 
 test("POST /webhook enforces WEBHOOK_SECRET when configured", async () => {
   const db = createMockDb();
-  const req = new Request("https://cloudsms.padid.net/webhook", {
+  const req = new Request("https://cloudsmstgbot.padid.net/webhook", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ message: { chat: { id: 1 }, text: "/start" } }),
@@ -109,7 +109,7 @@ test("POST /webhook ignores non-/start messages without DB calls", async () => {
   globalThis.fetch = mock;
 
   try {
-    const req = new Request("https://cloudsms.padid.net/webhook", {
+    const req = new Request("https://cloudsmstgbot.padid.net/webhook", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ message: { chat: { id: 8707881778 }, text: "hello" } }),
@@ -131,7 +131,7 @@ test("GET /send/:id relays query params without touching D1", async () => {
 
   try {
     const req = new Request(
-      "https://cloudsms.padid.net/send/8707881778?from=%2B15551234&text=OTP+9988",
+      "https://cloudsmstgbot.padid.net/send/8707881778?from=%2B15551234&text=OTP+9988",
     );
     const res = await worker.fetch(req, { BOT_TOKEN: "test-token", DB: db });
     assert.equal(res.status, 200);
@@ -152,7 +152,7 @@ test("POST /send/:id supports JSON, form-urlencoded, and plain text", async () =
 
   try {
     const jsonRes = await worker.fetch(
-      new Request("https://cloudsms.padid.net/send/8707881778", {
+      new Request("https://cloudsmstgbot.padid.net/send/8707881778", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ sender: "Bank", message: "Code 1234" }),
@@ -162,7 +162,7 @@ test("POST /send/:id supports JSON, form-urlencoded, and plain text", async () =
     assert.equal(jsonRes.status, 200);
 
     const formRes = await worker.fetch(
-      new Request("https://cloudsms.padid.net/send/8707881778", {
+      new Request("https://cloudsmstgbot.padid.net/send/8707881778", {
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body: "msg=Form+SMS",
@@ -172,7 +172,7 @@ test("POST /send/:id supports JSON, form-urlencoded, and plain text", async () =
     assert.equal(formRes.status, 200);
 
     const textRes = await worker.fetch(
-      new Request("https://cloudsms.padid.net/send/8707881778", {
+      new Request("https://cloudsmstgbot.padid.net/send/8707881778", {
         method: "POST",
         headers: { "content-type": "text/plain" },
         body: "Raw SMS body",
@@ -195,13 +195,13 @@ test("rejects invalid chat id and empty SMS payload", async () => {
   const env = { BOT_TOKEN: "test-token", DB: createMockDb() };
 
   const badId = await worker.fetch(
-    new Request("https://cloudsms.padid.net/send/abc?text=hi"),
+    new Request("https://cloudsmstgbot.padid.net/send/abc?text=hi"),
     env,
   );
   assert.equal(badId.status, 400);
 
   const emptyMsg = await worker.fetch(
-    new Request("https://cloudsms.padid.net/send/8707881778"),
+    new Request("https://cloudsmstgbot.padid.net/send/8707881778"),
     env,
   );
   assert.equal(emptyMsg.status, 400);

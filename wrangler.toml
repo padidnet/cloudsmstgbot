@@ -3,7 +3,7 @@ main = "src/index.js"
 compatibility_date = "2026-01-01"
 
 routes = [
-  { pattern = "cloudsms.padid.net", custom_domain = true }
+  { pattern = "cloudsmstgbot.padid.net", custom_domain = true }
 ]
 
 [[d1_databases]]
