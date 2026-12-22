@@ -1,0 +1,13 @@
+{
+  "name": "cloudsmstgbot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:init:local": "wrangler d1 execute cloudsms --local --file=./schema.sql",
+    "db:init:remote": "wrangler d1 execute cloudsms --remote --file=./schema.sql",
+    "test": "node --test"
+  }
+}

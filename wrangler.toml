@@ -1,0 +1,12 @@
+name = "cloudsmstgbot"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+routes = [
+  { pattern = "cloudsms.padid.net", custom_domain = true }
+]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "cloudsms"
+database_id = "28e2c525-40ee-4043-943f-7936e334ccef"
