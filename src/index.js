@@ -1,15 +1,68 @@
 const TELEGRAM_API = "https://api.telegram.org";
 const MAX_TELEGRAM_LENGTH = 4096;
 
-const SENDER_KEYS = ["from", "sender", "phone", "number"];
-const BODY_KEYS = ["text", "message", "msg", "body", "content", "sms"];
+const SENDER_KEYS = ["from", "sender", "phone", "number", "origin", "address"];
+const BODY_KEYS = ["text", "message", "msg", "body", "content", "sms", "org_content"];
+
+const APP_GUIDES = {
+  get: {
+    label: "GET (Query URL)",
+    guide: (url) =>
+      `GET (Query URL)\n\nSet Method: GET\nURL:\n${url}?from={sender}&text={message}\n\nSupported query keys:\n• Sender: from, sender, phone, number\n• Body: text, message, msg, body, content, sms`,
+  },
+  json: {
+    label: "POST (JSON)",
+    guide: (url) =>
+      `POST (JSON)\n\nMethod: POST\nURL: ${url}\nHeader: Content-Type: application/json\nBody:\n{"from":"+15551234567","text":"Your SMS text"}\n\nSupported keys:\n• Sender: from, sender, phone, number\n• Body: text, message, msg, body, content, sms`,
+  },
+  form: {
+    label: "POST (Form / Multipart)",
+    guide: (url) =>
+      `POST (Form / Multipart)\n\nMethod: POST\nURL: ${url}\nContent-Type: multipart/form-data or application/x-www-form-urlencoded\n\nFields:\n• from = sender number\n• text = message body\n(Also accepts sender/phone/number and message/msg/body/content/sms)`,
+  },
+  smsforwarder: {
+    label: "SmsForwarder (Android)",
+    guide: (url) =>
+      `SmsForwarder (pppscn/SmsForwarder)\n\nChannel: Webhook\nMethod: POST (or GET)\nURL: ${url}\nWebhook params (JSON):\n{"from":"[from]","text":"[org_content]"}\n\nOr GET URL:\n${url}?from=[from]&text=[org_content]`,
+  },
+  macrodroid: {
+    label: "MacroDroid / Tasker",
+    guide: (url) =>
+      `MacroDroid (HTTP Request)\n• Method: GET\n• URL: ${url}?from={sms_number}&text={sms_message}\n\nTasker (HTTP Request)\n• Method: POST\n• URL: ${url}\n• Headers: Content-Type: application/json\n• Body: {"from":"%SMSRF","text":"%SMSRB"}`,
+  },
+  shortcuts: {
+    label: "iOS Shortcuts",
+    guide: (url) =>
+      `Apple Shortcuts (iOS Automation)\n\n1. Trigger: Message -> Sender / Message Contains\n2. Action: Get Contents of URL\n   • URL: ${url}\n   • Method: POST\n   • Request Body: JSON (or Form)\n   • Fields: from = Sender, text = Content`,
+  },
+};
+
+const APP_KEYBOARD = [
+  [
+    { text: "GET (Query)", callback_data: "app:get" },
+    { text: "POST (JSON)", callback_data: "app:json" },
+  ],
+  [
+    { text: "POST (Form)", callback_data: "app:form" },
+    { text: "SmsForwarder", callback_data: "app:smsforwarder" },
+  ],
+  [
+    { text: "MacroDroid / Tasker", callback_data: "app:macrodroid" },
+    { text: "iOS Shortcuts", callback_data: "app:shortcuts" },
+  ],
+];
 
 /**
- * Pick the first non-empty string value matching any of the given keys.
+ * Pick the first non-empty string value matching any of the given keys (case-insensitive).
  */
 function pickField(record, keys) {
+  const lowered = Object.create(null);
+  for (const [k, v] of Object.entries(record)) {
+    lowered[k.toLowerCase()] = v;
+  }
+
   for (const key of keys) {
-    const val = record[key];
+    const val = lowered[key];
     if (val !== undefined && val !== null) {
       const str = String(val).trim();
       if (str) return str;
@@ -69,14 +122,18 @@ async function extractSmsText(request, url) {
       for (const [key, value] of form.entries()) {
         if (typeof value === "string") record[key] = value;
       }
-      return formatFields(record).trim();
+      const formatted = formatFields(record).trim();
+      if (formatted) return formatted;
     } catch {
       return "";
     }
   }
 
   const raw = (await request.text()).trim();
-  if (!raw) return "";
+  if (!raw) {
+    // Allow POST requests whose parameters were placed in the URL query string
+    return formatFields(Object.fromEntries(url.searchParams.entries())).trim();
+  }
 
   // Support forwarders sending JSON without a JSON Content-Type header
   if (raw.startsWith("{")) {
@@ -95,16 +152,13 @@ async function extractSmsText(request, url) {
 }
 
 /**
- * Send a plain-text message via the Telegram Bot API.
+ * Call a Telegram Bot API method with a JSON payload.
  */
-async function sendTelegramMessage(botToken, chatId, text) {
-  const res = await fetch(`${TELEGRAM_API}/bot${botToken}/sendMessage`, {
+async function callTelegram(botToken, method, payload) {
+  const res = await fetch(`${TELEGRAM_API}/bot${botToken}/${method}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      chat_id: chatId,
-      text: text.slice(0, MAX_TELEGRAM_LENGTH),
-    }),
+    body: JSON.stringify(payload),
   });
 
   if (!res.ok) {
@@ -116,7 +170,36 @@ async function sendTelegramMessage(botToken, chatId, text) {
 }
 
 /**
- * Handle incoming Telegram webhook updates.
+ * Send a plain-text message via the Telegram Bot API.
+ */
+async function sendTelegramMessage(botToken, chatId, text, replyMarkup) {
+  const payload = {
+    chat_id: chatId,
+    text: text.slice(0, MAX_TELEGRAM_LENGTH),
+  };
+  if (replyMarkup) payload.reply_markup = replyMarkup;
+  return callTelegram(botToken, "sendMessage", payload);
+}
+
+/**
+ * Build the /start welcome text with the user's personal relay URL and quick examples.
+ */
+function buildWelcomeText(sendUrl) {
+  return [
+    "Your SMS forwarder URL:",
+    sendUrl,
+    "",
+    "Quick examples:",
+    `• GET: ${sendUrl}?from=+123&text=Hello`,
+    '• POST JSON: {"from":"+123","text":"Hello"}',
+    "• POST Form / Multipart: fields from & text",
+    "",
+    "Choose your app or request format below for exact setup instructions:",
+  ].join("\n");
+}
+
+/**
+ * Handle incoming Telegram webhook updates (/start, /help, and app guide callbacks).
  */
 async function handleWebhook(request, env, url) {
   if (env.WEBHOOK_SECRET) {
@@ -133,22 +216,62 @@ async function handleWebhook(request, env, url) {
     return Response.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
   }
 
+  const baseUrl = (env.BASE_URL || url.origin).replace(/\/$/, "");
+
+  const cb = update?.callback_query;
+  if (cb?.id && cb.message?.chat?.id != null && typeof cb.data === "string") {
+    const id = String(cb.message.chat.id);
+    const sendUrl = `${baseUrl}/send/${id}`;
+    const key = cb.data.startsWith("app:") ? cb.data.slice(4) : "";
+
+    let nextText = null;
+    let nextMarkup = null;
+
+    if (cb.data === "menu") {
+      nextText = buildWelcomeText(sendUrl);
+      nextMarkup = { inline_keyboard: APP_KEYBOARD };
+    } else if (APP_GUIDES[key]) {
+      nextText = APP_GUIDES[key].guide(sendUrl);
+      nextMarkup = {
+        inline_keyboard: [
+          ...APP_KEYBOARD,
+          [{ text: "« Back to URL", callback_data: "menu" }],
+        ],
+      };
+    }
+
+    await callTelegram(env.BOT_TOKEN, "answerCallbackQuery", { callback_query_id: cb.id });
+    if (nextText) {
+      await callTelegram(env.BOT_TOKEN, "editMessageText", {
+        chat_id: id,
+        message_id: cb.message.message_id,
+        text: nextText.slice(0, MAX_TELEGRAM_LENGTH),
+        reply_markup: nextMarkup,
+      });
+    }
+    return Response.json({ ok: true });
+  }
+
   const msg = update?.message;
   const text = typeof msg?.text === "string" ? msg.text.trim() : "";
   const chatId = msg?.chat?.id;
 
-  if (chatId !== undefined && chatId !== null && (text === "/start" || text.startsWith("/start "))) {
-    const id = String(chatId);
-    await env.DB.prepare("INSERT OR IGNORE INTO users (telegram_id) VALUES (?)").bind(id).run();
+  if (chatId !== undefined && chatId !== null) {
+    const isStart = text === "/start" || text.startsWith("/start ");
+    const isHelp = text === "/help" || text.startsWith("/help ");
 
-    const baseUrl = (env.BASE_URL || url.origin).replace(/\/$/, "");
-    const sendUrl = `${baseUrl}/send/${id}`;
-
-    await sendTelegramMessage(
-      env.BOT_TOKEN,
-      id,
-      `Your SMS forwarder URL:\n${sendUrl}\n\nSend GET or POST requests with your SMS content (e.g. ?text=Hello or JSON {"from":"+123","text":"Hello"}).`,
-    );
+    if (isStart || isHelp) {
+      const id = String(chatId);
+      if (isStart) {
+        await env.DB.prepare("INSERT OR IGNORE INTO users (telegram_id) VALUES (?)").bind(id).run();
+      }
+      await sendTelegramMessage(
+        env.BOT_TOKEN,
+        id,
+        buildWelcomeText(`${baseUrl}/send/${id}`),
+        { inline_keyboard: APP_KEYBOARD },
+      );
+    }
   }
 
   return Response.json({ ok: true });

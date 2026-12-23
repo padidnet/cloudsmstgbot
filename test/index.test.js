@@ -80,6 +80,7 @@ test("POST /webhook /start inserts user once with INSERT OR IGNORE and replies w
     assert.equal(calls[0].url, "https://api.telegram.org/bottest-token/sendMessage");
     assert.equal(calls[0].body.chat_id, "8707881778");
     assert.match(calls[0].body.text, /https:\/\/cloudsmstgbot\.padid\.net\/send\/8707881778/);
+    assert.ok(Array.isArray(calls[0].body.reply_markup?.inline_keyboard));
   } finally {
     globalThis.fetch = origFetch;
   }
@@ -185,6 +186,90 @@ test("POST /send/:id supports JSON, form-urlencoded, and plain text", async () =
     assert.deepEqual(
       calls.map((c) => c.body.text),
       ["From: Bank\nCode 1234", "Form SMS", "Raw SMS body"],
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("POST /webhook /help and app callback_query serve per-app guides without touching D1", async () => {
+  const db = createMockDb();
+  const { calls, mock } = createFetchMock();
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = mock;
+
+  try {
+    const helpRes = await worker.fetch(
+      new Request("https://cloudsmstgbot.padid.net/webhook", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message: { chat: { id: 8707881778 }, text: "/help" } }),
+      }),
+      { BOT_TOKEN: "test-token", DB: db },
+    );
+    assert.equal(helpRes.status, 200);
+    assert.equal(db.queries.length, 0);
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].body.reply_markup?.inline_keyboard?.length > 0);
+
+    const cbRes = await worker.fetch(
+      new Request("https://cloudsmstgbot.padid.net/webhook", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          callback_query: {
+            id: "cb1",
+            data: "app:smsforwarder",
+            message: { message_id: 42, chat: { id: 8707881778 } },
+          },
+        }),
+      }),
+      { BOT_TOKEN: "test-token", DB: db },
+    );
+    assert.equal(cbRes.status, 200);
+    assert.equal(db.queries.length, 0);
+    assert.equal(calls.length, 3);
+    assert.match(calls[1].url, /answerCallbackQuery$/);
+    assert.match(calls[2].url, /editMessageText$/);
+    assert.match(calls[2].body.text, /\[org_content\]/);
+    assert.match(calls[2].body.text, /https:\/\/cloudsmstgbot\.padid\.net\/send\/8707881778/);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("POST /send/:id supports multipart, case-insensitive keys, and POST query fallback", async () => {
+  const db = createMockDb();
+  const { calls, mock } = createFetchMock();
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = mock;
+
+  try {
+    const form = new FormData();
+    form.set("Sender", "+15550001");
+    form.set("org_content", "Multipart SMS");
+
+    const multiRes = await worker.fetch(
+      new Request("https://cloudsmstgbot.padid.net/send/8707881778", {
+        method: "POST",
+        body: form,
+      }),
+      { BOT_TOKEN: "test-token", DB: db },
+    );
+    assert.equal(multiRes.status, 200);
+
+    const queryPostRes = await worker.fetch(
+      new Request("https://cloudsmstgbot.padid.net/send/8707881778?text=PostQuery", {
+        method: "POST",
+      }),
+      { BOT_TOKEN: "test-token", DB: db },
+    );
+    assert.equal(queryPostRes.status, 200);
+
+    assert.equal(db.queries.length, 0);
+    assert.deepEqual(
+      calls.map((c) => c.body.text),
+      ["From: +15550001\nMultipart SMS", "PostQuery"],
     );
   } finally {
     globalThis.fetch = origFetch;

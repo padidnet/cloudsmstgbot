@@ -41,18 +41,38 @@ Minimal Cloudflare Worker + D1 Telegram bot that gives each user a personal webh
      -d '{"url":"https://cloudsmstgbot.padid.net/webhook"}'
    ```
 
-## Sending SMS (GET or POST)
+## Sending SMS (per-application setup)
 
-- **GET**:
+Users also get interactive per-app buttons directly inside Telegram on `/start` and `/help`.
+
+### Accepted fields (case-insensitive)
+
+- **Sender**: `from`, `sender`, `phone`, `number`, `origin`, `address`
+- **Message body**: `text`, `message`, `msg`, `body`, `content`, `sms`, `org_content`
+- If other keys are sent, all non-empty fields are forwarded as `key: value` lines.
+
+### App & format examples
+
+Replace `8707881778` with your Telegram ID from `/start`.
+
+- **GET (Query URL)**:
   ```
   https://cloudsmstgbot.padid.net/send/8707881778?from=%2B15551234567&text=Your+code+is+1234
   ```
-- **POST JSON**:
+- **POST JSON** (`Content-Type: application/json`):
   ```json
   { "from": "+15551234567", "text": "Your code is 1234" }
   ```
-- **POST form / plain text**:
-  `application/x-www-form-urlencoded`, `multipart/form-data`, or `text/plain` body.
+- **POST Form / Multipart** (`application/x-www-form-urlencoded` or `multipart/form-data`):
+  Fields `from` and `text` (or `sender`/`message`/`msg`/`body`).
+- **SmsForwarder (`pppscn/SmsForwarder`)**:
+  Webhook channel → `POST` JSON `{"from":"[from]","text":"[org_content]"}` or `GET` `?from=[from]&text=[org_content]`.
+- **MacroDroid (HTTP Request)**:
+  `GET` `https://cloudsmstgbot.padid.net/send/8707881778?from={sms_number}&text={sms_message}`.
+- **Tasker (HTTP Request)**:
+  `POST` JSON `{"from":"%SMSRF","text":"%SMSRB"}` or `GET` `?from=%SMSRF&text=%SMSRB`.
+- **Apple Shortcuts (iOS)**:
+  Get Contents of URL → `POST`, Request Body `JSON` (or `Form`), with `from` = Sender and `text` = Content.
 
 ## Local development
 
