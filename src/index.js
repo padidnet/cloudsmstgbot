@@ -52,7 +52,7 @@ function pickField(record, keys) {
 
   for (const key of keys) {
     const rawValue = lowered[key];
-    if (rawValue !== undefined && rawValue !== null) {
+    if (rawValue != null) {
       const trimmed = String(rawValue).trim();
       if (trimmed) return trimmed;
     }
@@ -69,7 +69,7 @@ function formatFields(record) {
   }
 
   return Object.entries(record)
-    .filter(([, value]) => value !== undefined && value !== null && String(value).trim() !== "")
+    .filter(([, value]) => value != null && String(value).trim() !== "")
     .map(([key, value]) => `${key}: ${String(value).trim()}`)
     .join("\n");
 }
@@ -88,10 +88,8 @@ function formatJsonText(rawText) {
   }
 }
 
-async function extractSmsText(request, url) {
-  if (request.method === "GET") {
-    return formatFields(Object.fromEntries(url.searchParams));
-  }
+async function extractBodyText(request) {
+  if (request.method === "GET") return "";
 
   const contentType = (request.headers.get("content-type") || "").toLowerCase();
 
@@ -108,16 +106,14 @@ async function extractSmsText(request, url) {
       const fields = Object.fromEntries(
         [...form.entries()].filter(([, value]) => typeof value === "string"),
       );
-      return formatFields(fields) || formatFields(Object.fromEntries(url.searchParams));
+      return formatFields(fields);
     } catch {
       return "";
     }
   }
 
   const rawText = (await request.text()).trim();
-  if (!rawText) {
-    return formatFields(Object.fromEntries(url.searchParams));
-  }
+  if (!rawText) return "";
 
   if (rawText.startsWith("{")) {
     const formatted = formatJsonText(rawText);
@@ -127,9 +123,13 @@ async function extractSmsText(request, url) {
   return rawText;
 }
 
+async function extractSmsText(request, url) {
+  return (await extractBodyText(request)) || formatFields(Object.fromEntries(url.searchParams));
+}
+
 async function callTelegram(botToken, method, payload) {
   const body =
-    typeof payload.text === "string"
+    "text" in payload
       ? { ...payload, text: payload.text.slice(0, MAX_TELEGRAM_LENGTH) }
       : payload;
 
@@ -183,7 +183,7 @@ async function handleWebhook(request, env, url) {
     if (callback.data === "menu") {
       nextText = buildWelcomeText(sendUrl);
       nextMarkup = { inline_keyboard: APP_KEYBOARD };
-    } else if (APP_GUIDES[appKey]) {
+    } else if (Object.hasOwn(APP_GUIDES, appKey)) {
       nextText = APP_GUIDES[appKey].guide(sendUrl);
       nextMarkup = {
         inline_keyboard: [
@@ -209,10 +209,10 @@ async function handleWebhook(request, env, url) {
   const text = typeof message?.text === "string" ? message.text.trim() : "";
 
   if (message?.chat?.id != null) {
-    const isStart = text === "/start" || text.startsWith("/start ");
-    const isHelp = text === "/help" || text.startsWith("/help ");
+    const [command] = text.split(/\s+/, 1);
+    const isStart = command === "/start";
 
-    if (isStart || isHelp) {
+    if (isStart || command === "/help") {
       const chatId = String(message.chat.id);
       if (isStart) {
         await env.DB.prepare("INSERT OR IGNORE INTO users (telegram_id) VALUES (?)")

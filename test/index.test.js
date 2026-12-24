@@ -233,6 +233,24 @@ test("POST /webhook /help and app callback_query serve per-app guides without to
     assert.match(calls[2].url, /editMessageText$/);
     assert.match(calls[2].body.text, /\[org_content\]/);
     assert.match(calls[2].body.text, /https:\/\/cloudsmstgbot\.padid\.net\/send\/8707881778/);
+
+    const protoRes = await worker.fetch(
+      new Request("https://cloudsmstgbot.padid.net/webhook", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          callback_query: {
+            id: "cb2",
+            data: "app:toString",
+            message: { message_id: 42, chat: { id: 8707881778 } },
+          },
+        }),
+      }),
+      { BOT_TOKEN: "test-token", DB: db },
+    );
+    assert.equal(protoRes.status, 200);
+    assert.equal(calls.length, 4);
+    assert.match(calls[3].url, /answerCallbackQuery$/);
   } finally {
     globalThis.fetch = origFetch;
   }
