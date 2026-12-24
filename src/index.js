@@ -6,7 +6,7 @@ const BODY_KEYS = ["text", "message", "msg", "body", "content", "sms", "org_cont
 
 const APP_GUIDES = {
   get: {
-    label: "GET (Query URL)",
+    label: "GET (Query)",
     guide: (url) =>
       `GET (Query URL)\n\nSet Method: GET\nURL:\n${url}?from={sender}&text={message}\n\nSupported query keys:\n• Sender: from, sender, phone, number\n• Body: text, message, msg, body, content, sms`,
   },
@@ -16,12 +16,12 @@ const APP_GUIDES = {
       `POST (JSON)\n\nMethod: POST\nURL: ${url}\nHeader: Content-Type: application/json\nBody:\n{"from":"+15551234567","text":"Your SMS text"}\n\nSupported keys:\n• Sender: from, sender, phone, number\n• Body: text, message, msg, body, content, sms`,
   },
   form: {
-    label: "POST (Form / Multipart)",
+    label: "POST (Form)",
     guide: (url) =>
       `POST (Form / Multipart)\n\nMethod: POST\nURL: ${url}\nContent-Type: multipart/form-data or application/x-www-form-urlencoded\n\nFields:\n• from = sender number\n• text = message body\n(Also accepts sender/phone/number and message/msg/body/content/sms)`,
   },
   smsforwarder: {
-    label: "SmsForwarder (Android)",
+    label: "SmsForwarder",
     guide: (url) =>
       `SmsForwarder (pppscn/SmsForwarder)\n\nChannel: Webhook\nMethod: POST (or GET)\nURL: ${url}\nWebhook params (JSON):\n{"from":"[from]","text":"[org_content]"}\n\nOr GET URL:\n${url}?from=[from]&text=[org_content]`,
   },
@@ -37,43 +37,29 @@ const APP_GUIDES = {
   },
 };
 
-const APP_KEYBOARD = [
-  [
-    { text: "GET (Query)", callback_data: "app:get" },
-    { text: "POST (JSON)", callback_data: "app:json" },
-  ],
-  [
-    { text: "POST (Form)", callback_data: "app:form" },
-    { text: "SmsForwarder", callback_data: "app:smsforwarder" },
-  ],
-  [
-    { text: "MacroDroid / Tasker", callback_data: "app:macrodroid" },
-    { text: "iOS Shortcuts", callback_data: "app:shortcuts" },
-  ],
-];
+const APP_KEYBOARD = Object.entries(APP_GUIDES).reduce((rows, [key, { label }], index) => {
+  const button = { text: label, callback_data: `app:${key}` };
+  if (index % 2 === 0) rows.push([button]);
+  else rows[rows.length - 1].push(button);
+  return rows;
+}, []);
 
-/**
- * Pick the first non-empty string value matching any of the given keys (case-insensitive).
- */
 function pickField(record, keys) {
   const lowered = Object.create(null);
-  for (const [k, v] of Object.entries(record)) {
-    lowered[k.toLowerCase()] = v;
+  for (const [key, value] of Object.entries(record)) {
+    lowered[key.toLowerCase()] = value;
   }
 
   for (const key of keys) {
-    const val = lowered[key];
-    if (val !== undefined && val !== null) {
-      const str = String(val).trim();
-      if (str) return str;
+    const rawValue = lowered[key];
+    if (rawValue !== undefined && rawValue !== null) {
+      const trimmed = String(rawValue).trim();
+      if (trimmed) return trimmed;
     }
   }
   return "";
 }
 
-/**
- * Format key-value fields into a readable plain-text SMS notification.
- */
 function formatFields(record) {
   const sender = pickField(record, SENDER_KEYS);
   const body = pickField(record, BODY_KEYS);
@@ -88,28 +74,29 @@ function formatFields(record) {
     .join("\n");
 }
 
-/**
- * Extract SMS text from GET query parameters or POST body (JSON, form, or plain text).
- */
+// Returns null on syntax errors so plain-text SMS starting with "{" can fall back to raw text.
+function formatJsonText(rawText) {
+  try {
+    const payload = JSON.parse(rawText);
+    if (typeof payload === "string") return payload.trim();
+    if (payload && typeof payload === "object" && !Array.isArray(payload)) {
+      return formatFields(payload);
+    }
+    return "";
+  } catch {
+    return null;
+  }
+}
+
 async function extractSmsText(request, url) {
   if (request.method === "GET") {
-    return formatFields(Object.fromEntries(url.searchParams.entries())).trim();
+    return formatFields(Object.fromEntries(url.searchParams));
   }
 
   const contentType = (request.headers.get("content-type") || "").toLowerCase();
 
   if (contentType.includes("application/json")) {
-    let data;
-    try {
-      data = await request.json();
-    } catch {
-      return "";
-    }
-    if (typeof data === "string") return data.trim();
-    if (data && typeof data === "object" && !Array.isArray(data)) {
-      return formatFields(data).trim();
-    }
-    return "";
+    return formatJsonText(await request.text()) ?? "";
   }
 
   if (
@@ -118,72 +105,41 @@ async function extractSmsText(request, url) {
   ) {
     try {
       const form = await request.formData();
-      const record = {};
-      for (const [key, value] of form.entries()) {
-        if (typeof value === "string") record[key] = value;
-      }
-      const formatted = formatFields(record).trim();
-      if (formatted) return formatted;
+      const fields = Object.fromEntries(
+        [...form.entries()].filter(([, value]) => typeof value === "string"),
+      );
+      return formatFields(fields) || formatFields(Object.fromEntries(url.searchParams));
     } catch {
       return "";
     }
   }
 
-  const raw = (await request.text()).trim();
-  if (!raw) {
-    // Allow POST requests whose parameters were placed in the URL query string
-    return formatFields(Object.fromEntries(url.searchParams.entries())).trim();
+  const rawText = (await request.text()).trim();
+  if (!rawText) {
+    return formatFields(Object.fromEntries(url.searchParams));
   }
 
-  // Support forwarders sending JSON without a JSON Content-Type header
-  if (raw.startsWith("{")) {
-    try {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        const formatted = formatFields(parsed).trim();
-        if (formatted) return formatted;
-      }
-    } catch {
-      // Fall back to raw text
-    }
+  if (rawText.startsWith("{")) {
+    const formatted = formatJsonText(rawText);
+    if (formatted !== null) return formatted;
   }
 
-  return raw;
+  return rawText;
 }
 
-/**
- * Call a Telegram Bot API method with a JSON payload.
- */
 async function callTelegram(botToken, method, payload) {
-  const res = await fetch(`${TELEGRAM_API}/bot${botToken}/${method}`, {
+  const body =
+    typeof payload.text === "string"
+      ? { ...payload, text: payload.text.slice(0, MAX_TELEGRAM_LENGTH) }
+      : payload;
+
+  return fetch(`${TELEGRAM_API}/bot${botToken}/${method}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(payload),
+    body: JSON.stringify(body),
   });
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    return { ok: false, status: res.status, error: errText || "Telegram API error" };
-  }
-
-  return { ok: true, status: 200 };
 }
 
-/**
- * Send a plain-text message via the Telegram Bot API.
- */
-async function sendTelegramMessage(botToken, chatId, text, replyMarkup) {
-  const payload = {
-    chat_id: chatId,
-    text: text.slice(0, MAX_TELEGRAM_LENGTH),
-  };
-  if (replyMarkup) payload.reply_markup = replyMarkup;
-  return callTelegram(botToken, "sendMessage", payload);
-}
-
-/**
- * Build the /start welcome text with the user's personal relay URL and quick examples.
- */
 function buildWelcomeText(sendUrl) {
   return [
     "Your SMS forwarder URL:",
@@ -198,9 +154,6 @@ function buildWelcomeText(sendUrl) {
   ].join("\n");
 }
 
-/**
- * Handle incoming Telegram webhook updates (/start, /help, and app guide callbacks).
- */
 async function handleWebhook(request, env, url) {
   if (env.WEBHOOK_SECRET) {
     const token = request.headers.get("X-Telegram-Bot-Api-Secret-Token");
@@ -218,20 +171,20 @@ async function handleWebhook(request, env, url) {
 
   const baseUrl = (env.BASE_URL || url.origin).replace(/\/$/, "");
 
-  const cb = update?.callback_query;
-  if (cb?.id && cb.message?.chat?.id != null && typeof cb.data === "string") {
-    const id = String(cb.message.chat.id);
-    const sendUrl = `${baseUrl}/send/${id}`;
-    const key = cb.data.startsWith("app:") ? cb.data.slice(4) : "";
+  const callback = update?.callback_query;
+  if (callback?.id && callback.message?.chat?.id != null && typeof callback.data === "string") {
+    const chatId = String(callback.message.chat.id);
+    const sendUrl = `${baseUrl}/send/${chatId}`;
+    const appKey = callback.data.startsWith("app:") ? callback.data.slice(4) : "";
 
     let nextText = null;
     let nextMarkup = null;
 
-    if (cb.data === "menu") {
+    if (callback.data === "menu") {
       nextText = buildWelcomeText(sendUrl);
       nextMarkup = { inline_keyboard: APP_KEYBOARD };
-    } else if (APP_GUIDES[key]) {
-      nextText = APP_GUIDES[key].guide(sendUrl);
+    } else if (APP_GUIDES[appKey]) {
+      nextText = APP_GUIDES[appKey].guide(sendUrl);
       nextMarkup = {
         inline_keyboard: [
           ...APP_KEYBOARD,
@@ -240,46 +193,43 @@ async function handleWebhook(request, env, url) {
       };
     }
 
-    await callTelegram(env.BOT_TOKEN, "answerCallbackQuery", { callback_query_id: cb.id });
+    await callTelegram(env.BOT_TOKEN, "answerCallbackQuery", { callback_query_id: callback.id });
     if (nextText) {
       await callTelegram(env.BOT_TOKEN, "editMessageText", {
-        chat_id: id,
-        message_id: cb.message.message_id,
-        text: nextText.slice(0, MAX_TELEGRAM_LENGTH),
+        chat_id: chatId,
+        message_id: callback.message.message_id,
+        text: nextText,
         reply_markup: nextMarkup,
       });
     }
     return Response.json({ ok: true });
   }
 
-  const msg = update?.message;
-  const text = typeof msg?.text === "string" ? msg.text.trim() : "";
-  const chatId = msg?.chat?.id;
+  const message = update?.message;
+  const text = typeof message?.text === "string" ? message.text.trim() : "";
 
-  if (chatId !== undefined && chatId !== null) {
+  if (message?.chat?.id != null) {
     const isStart = text === "/start" || text.startsWith("/start ");
     const isHelp = text === "/help" || text.startsWith("/help ");
 
     if (isStart || isHelp) {
-      const id = String(chatId);
+      const chatId = String(message.chat.id);
       if (isStart) {
-        await env.DB.prepare("INSERT OR IGNORE INTO users (telegram_id) VALUES (?)").bind(id).run();
+        await env.DB.prepare("INSERT OR IGNORE INTO users (telegram_id) VALUES (?)")
+          .bind(chatId)
+          .run();
       }
-      await sendTelegramMessage(
-        env.BOT_TOKEN,
-        id,
-        buildWelcomeText(`${baseUrl}/send/${id}`),
-        { inline_keyboard: APP_KEYBOARD },
-      );
+      await callTelegram(env.BOT_TOKEN, "sendMessage", {
+        chat_id: chatId,
+        text: buildWelcomeText(`${baseUrl}/send/${chatId}`),
+        reply_markup: { inline_keyboard: APP_KEYBOARD },
+      });
     }
   }
 
   return Response.json({ ok: true });
 }
 
-/**
- * Relay an incoming GET/POST SMS payload directly to Telegram without storing it.
- */
 async function handleSend(request, env, url, chatId) {
   if (!/^-?\d+$/.test(chatId)) {
     return Response.json({ ok: false, error: "Invalid chat id" }, { status: 400 });
@@ -294,11 +244,14 @@ async function handleSend(request, env, url, chatId) {
     return Response.json({ ok: false, error: "Missing message text" }, { status: 400 });
   }
 
-  const result = await sendTelegramMessage(env.BOT_TOKEN, chatId, text);
-  if (!result.ok) {
+  const telegramResponse = await callTelegram(env.BOT_TOKEN, "sendMessage", {
+    chat_id: chatId,
+    text,
+  });
+  if (!telegramResponse.ok) {
     return Response.json(
       { ok: false, error: "Failed to deliver message to Telegram" },
-      { status: result.status >= 400 && result.status < 500 ? result.status : 502 },
+      { status: telegramResponse.status >= 400 && telegramResponse.status < 500 ? telegramResponse.status : 502 },
     );
   }
 

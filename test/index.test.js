@@ -266,10 +266,38 @@ test("POST /send/:id supports multipart, case-insensitive keys, and POST query f
     );
     assert.equal(queryPostRes.status, 200);
 
+    const emptyFormFallbackRes = await worker.fetch(
+      new Request("https://cloudsmstgbot.padid.net/send/8707881778?text=FormQueryFallback", {
+        method: "POST",
+        body: new FormData(),
+      }),
+      { BOT_TOKEN: "test-token", DB: db },
+    );
+    assert.equal(emptyFormFallbackRes.status, 200);
+
+    const emptyForm400Res = await worker.fetch(
+      new Request("https://cloudsmstgbot.padid.net/send/8707881778", {
+        method: "POST",
+        body: new FormData(),
+      }),
+      { BOT_TOKEN: "test-token", DB: db },
+    );
+    assert.equal(emptyForm400Res.status, 400);
+
+    const bracePlainTextRes = await worker.fetch(
+      new Request("https://cloudsmstgbot.padid.net/send/8707881778", {
+        method: "POST",
+        headers: { "content-type": "text/plain" },
+        body: "{not valid json",
+      }),
+      { BOT_TOKEN: "test-token", DB: db },
+    );
+    assert.equal(bracePlainTextRes.status, 200);
+
     assert.equal(db.queries.length, 0);
     assert.deepEqual(
       calls.map((c) => c.body.text),
-      ["From: +15550001\nMultipart SMS", "PostQuery"],
+      ["From: +15550001\nMultipart SMS", "PostQuery", "FormQueryFallback", "{not valid json"],
     );
   } finally {
     globalThis.fetch = origFetch;
